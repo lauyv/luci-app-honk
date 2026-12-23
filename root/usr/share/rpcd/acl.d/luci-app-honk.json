@@ -2,7 +2,7 @@
   "luci-app-honk": {
     "description": "管理 honk 配置与服务",
     "read": {
-      "ubus": { "luci.honk": ["status", "read", "logs"] }
+      "ubus": { "luci.honk": ["status", "read"] }
     },
     "write": {
       "ubus": { "luci.honk": ["save", "action", "autostart"] }

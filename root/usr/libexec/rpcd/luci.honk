@@ -25,7 +25,7 @@ queue_worker() {
 
 case "$1" in
 	list)
-		printf '%s\n' '{"status":{},"read":{},"logs":{},"save":{"content":"String","revision":"String"},"action":{"name":"String"},"autostart":{"enabled":true}}'
+		printf '%s\n' '{"status":{},"read":{},"save":{"content":"String","revision":"String"},"action":{"name":"String"},"autostart":{"enabled":true}}'
 		exit 0;;
 	call) ;;
 	*) exit 1;;
@@ -71,16 +71,6 @@ case "$2" in
 		json_add_boolean ok 1
 		json_add_string content "$content"
 		json_add_string revision "$revision"
-		json_dump;;
-	logs)
-		# Match the process tag, not arbitrary mentions elsewhere in the log.
-		raw=$(run_timeout 3 logread -e 'honk' 2>/dev/null) || {
-			reply 0 'logs_failed'; exit 0;
-		}
-		lines=$(printf '%s\n' "$raw" | grep -E 'honk(-core)?(\[[0-9]+\])?:' | tail -n 200 | tail -c 24576)
-		json_init
-		json_add_boolean ok 1
-		json_add_string content "$lines"
 		json_dump;;
 	save)
 		# jshn assigns these variables by name; initialize them for static analysis.

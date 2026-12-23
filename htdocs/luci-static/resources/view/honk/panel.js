@@ -19,14 +19,13 @@ function method(name, params) {
 const api = {
   status: method('status'),
   read: method('read'),
-  logs: method('logs'),
   save: method('save', ['content', 'revision']),
   action: method('action', ['name']),
   autostart: method('autostart', ['enabled']),
 };
 
 const messages = {
-  apply_failed: '配置已保存，但重载请求失败或服务运行异常，请检查日志',
+  apply_failed: '配置已保存，但重载请求失败或服务运行异常，请检查系统日志',
   operation_interrupted: '操作已中断，请检查配置和服务状态',
   config_path_invalid: '配置文件必须位于 /etc/honk 内，且以 .dae 结尾',
   config_not_regular: '配置路径不是普通文件',
@@ -35,22 +34,21 @@ const messages = {
   config_missing: '没有已保存的配置',
   config_too_large: '配置大小超过 64 KiB',
   operation_running: '正在执行：%s',
-  config_applied: '配置已保存并发送重载请求，请在日志中确认结果；部分设置需重启服务。',
-  start_failed: '服务未能稳定启动，请检查日志',
+  config_applied: '配置已保存并发送重载请求，请在系统日志中确认结果，部分设置需重启服务。',
+  start_failed: '服务未能稳定启动，请检查系统日志',
   service_running: '服务正在运行',
   stop_failed: '服务未能停止',
   service_stopped: '服务已停止',
   action_unknown: '未知操作',
   directories_failed: '无法初始化面板目录',
   flock_missing: '固件缺少 flock 命令，请启用 BusyBox flock 或安装 flock 软件包',
-  logs_failed: '无法读取系统日志（logread 失败或超时）',
   request_invalid: '请求无效',
   content_invalid: '配置内容必须是字符串',
   operation_busy: '另一项操作正在执行',
   config_save_failed: '无法保存配置文件',
   config_saved: '配置文件已保存；服务保持停止',
   config_unchanged: '配置没有变化；未发送重载请求',
-  config_changed: '配置文件已改变，请重新加载后再保存',
+  config_changed: '配置文件已改变，请先备份未保存的修改，再刷新页面',
   operation_queued: '操作已加入队列',
   enabled_invalid: 'enabled 必须是布尔值',
   autostart_updated: '开机启动设置已更新',
@@ -97,16 +95,14 @@ return view.extend({
 
   updateControls() {
     const busy = !!(this.localBusy || this.status.busy);
-    this.buttons.forEach(({ node, write, config }) => {
-      node.disabled = busy || (write && !this.writable) || (config && !this.loaded);
-    });
+    this.saveButton.disabled = busy || !this.writable || !this.loaded;
     this.boot.disabled = busy || !this.writable;
     this.running.disabled = busy || !this.writable || !this.status.core_installed;
     this.editor.readOnly = busy || !this.writable || !this.loaded;
   },
 
-  async run(fn, write) {
-    if (this.localBusy || this.status.busy || (write && !this.writable)) return;
+  async run(fn) {
+    if (this.localBusy || this.status.busy || !this.writable) return;
     this.localBusy = true;
     this.updateControls();
     try {
@@ -128,7 +124,7 @@ return view.extend({
 
   updateDirty() {
     this.dirty.textContent = !this.loaded
-      ? '配置读取失败，请修复后重载。'
+      ? '配置读取失败，请修复后刷新页面。'
       : this.status.revision && this.status.revision !== this.revision
         ? messages.config_changed
         : this.editor.value !== this.savedText
@@ -146,7 +142,7 @@ return view.extend({
   },
 
   content() {
-    if (!this.loaded) throw new Error('请先重载配置');
+    if (!this.loaded) throw new Error('请刷新页面读取配置');
     if (new Blob([this.editor.value]).size > MAX_SIZE) throw new Error(messages.config_too_large);
     return this.editor.value;
   },
@@ -210,23 +206,6 @@ return view.extend({
     this.updateStatus(checked(await api.status()));
   },
 
-  async refreshLogs() {
-    if (this.loadingLogs) return;
-    this.loadingLogs = true;
-    try {
-      const result = checked(await api.logs());
-      this.logHint.textContent = '';
-      // oxlint-disable-next-line no-control-regex -- Strip ANSI color codes from system logs.
-      const ansi = /(?:\x1b\[|\x9b)[0-9;:]*m/g;
-      this.logs.value = (result.content || '').replace(ansi, '') || '暂无 honk 系统日志。';
-      this.logUpdated.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN');
-    } catch (error) {
-      this.logHint.textContent = '日志刷新失败：' + error.message;
-    } finally {
-      this.loadingLogs = false;
-    }
-  },
-
   async render(data) {
     this.writable = L.hasViewPermission() === true;
     this.status = data[0];
@@ -240,8 +219,7 @@ return view.extend({
     map.readonly = !this.writable;
     const section = map.section(form.NamedSection, 'honk', 'honk');
     section.tab('overview', '服务');
-    section.tab('config', '配置', '保存后向运行中的服务发送重载请求，已停止的服务保持停止。重载结果请查看日志；部分设置需手动重启服务。');
-    section.tab('logs', '系统日志');
+    section.tab('config', '配置', '保存后向运行中的服务发送重载请求，已停止的服务保持停止。重载结果请查看系统日志，部分设置需手动重启服务。');
 
     const runtime = section.taboption('overview', form.DummyValue, 'runtime', '运行状态');
     const boot = section.taboption('overview', form.Flag, 'autostart', '开机启动');
@@ -254,25 +232,10 @@ return view.extend({
     const editor = section.taboption('config', form.TextValue, 'content', '配置内容');
     editor.rows = 24;
     editor.monospace = true;
-    const reload = section.taboption('config', form.Button, 'reload', '重新读取文件');
-    reload.inputtitle = '重新读取';
-    reload.inputstyle = 'reset';
-    reload.readonly = false;
-    reload.onclick = () => this.run(async () => {
-      if (this.loaded && this.editor.value !== this.savedText && !window.confirm('放弃未保存的修改并重新读取配置？')) return;
-      this.setConfig(await api.read());
-    }, false);
     const save = section.taboption('config', form.Button, 'save', '保存配置');
     save.inputtitle = '保存';
     save.inputstyle = 'apply';
-    save.onclick = () => this.run(() => this.save(), true);
-
-    const logHint = section.taboption('logs', form.DummyValue, 'log_status', '日志状态');
-    const logUpdated = section.taboption('logs', form.DummyValue, 'log_updated', '更新时间');
-    const logs = section.taboption('logs', form.TextValue, 'log_content', '系统日志');
-    logs.rows = 20;
-    logs.monospace = true;
-    logs.readonly = true;
+    save.onclick = () => this.run(() => this.save());
 
     const root = await map.render();
     const fieldNode = (option, selector) => map.findElement('data-field', option.cbid('honk')).querySelector(selector);
@@ -285,28 +248,20 @@ return view.extend({
     this.dirty = fieldNode(dirty, 'output');
     this.editor = fieldNode(editor, 'textarea');
     this.editor.spellcheck = false;
-    this.logHint = fieldNode(logHint, 'output');
-    this.logUpdated = fieldNode(logUpdated, 'output');
-    this.logs = fieldNode(logs, 'textarea');
-    this.buttons = [
-      { node: fieldNode(reload, 'button'), write: false },
-      { node: fieldNode(save, 'button'), write: true, config: true },
-    ];
+    this.saveButton = fieldNode(save, 'button');
     this.editor.addEventListener('input', () => this.updateDirty());
     this.boot.addEventListener('change', () => {
       const enabled = this.boot.checked;
       this.run(async () => {
         checked(await api.autostart(enabled));
         this.notify(messages.autostart_updated);
-      }, true);
+      });
     });
     this.running.addEventListener('change', () => {
       const enabled = this.running.checked;
-      this.run(() => this.queue(enabled ? 'start' : 'stop'), true);
+      this.run(() => this.queue(enabled ? 'start' : 'stop'));
     });
 
-    const logsPane = root.querySelector('[data-tab="logs"]');
-    logsPane.addEventListener('cbi-tab-active', () => this.refreshLogs());
     const sectionNode = root.querySelector('.cbi-section');
     root.insertBefore(this.problem, sectionNode);
     root.insertBefore(this.progress, sectionNode);
@@ -329,7 +284,6 @@ return view.extend({
         this.problem.textContent = '状态刷新失败：' + error.message;
         this.problem.hidden = false;
       }
-      if (logsPane.getAttribute('data-tab-active') === 'true') await this.refreshLogs();
     }, 5);
     return root;
   },
